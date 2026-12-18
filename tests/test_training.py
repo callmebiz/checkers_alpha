@@ -188,6 +188,40 @@ def test_samples_match_encoding_of_replayed_positions():
     )
 
 
+def varied_self_play(**settings: float) -> SelfPlay:
+    """Tiny self-play with the given starting-position settings."""
+    config = SelfPlayConfig(
+        concurrent_games=4, sims=8, fast_sims=4, max_plies=40, saved_games=99
+    )
+    for key, value in settings.items():
+        setattr(config, key, value)
+    return SelfPlay(
+        NetEvaluator(CheckersNet(ModelConfig(**TINY_MODEL))),
+        config,
+        SearchConfig(),
+        Position.initial().rules,
+        np.random.default_rng(0),
+    )
+
+
+def test_random_openings_vary_the_start():
+    """Random starts differ, have level material and no capture waiting."""
+    records, stats = varied_self_play(random_opening_prob=1.0).play(12)
+    assert stats.random_starts == stats.games == len(records)
+    assert len({r.start_fen for r in records}) > 6
+    for record in records:
+        pos = Position.from_fen(record.start_fen)
+        assert pos.black.bit_count() == pos.white.bit_count()
+        assert not any(a & 1 for a in pos.legal_actions())
+
+
+def test_games_start_normally_by_default():
+    """Without the settings, every game starts from the initial position."""
+    records, stats = varied_self_play().play(6)
+    assert stats.random_starts == 0
+    assert {r.start_fen for r in records} == {Position.initial().to_fen()}
+
+
 # -- loss ----------------------------------------------------------------------
 
 

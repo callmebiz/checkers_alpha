@@ -37,6 +37,14 @@ Each move
 4. The chosen child becomes the new root (tree reuse), and its visits count
    toward the next search's budget.
 
+Starting positions
+------------------
+If every game starts from the initial position, a strong network keeps
+replaying the few openings it likes, and most games drift into the same drawn
+endings. With probability ``random_opening_prob`` (off by default) a game
+starts with 1 to ``random_opening_plies`` random moves instead. Openings that
+lose material are rejected.
+
 When the game ends, every recorded position gets its value target: win, draw
 or loss for the side that was to move there.
 """
@@ -55,8 +63,11 @@ from core.encoding import canonical_actions, features, legal_mask
 from core.game import ACTION_SIZE, COLOR_NAMES, Position, Rules
 from core.inference import EvalCache, Evaluator, Pending, submit
 from core.mcts import Leaf, SearchConfig, SearchTree, Selection
+from training.arena import random_openings
 from training.config import SelfPlayConfig
 from training.replay_buffer import DRAW, LOSS, WIN, Samples
+
+OPENING_TRIES = 20  # random openings tried before starting normally
 
 
 @dataclass
@@ -71,11 +82,13 @@ class GameRecord:
     plies: int
     samples: Samples
     logged: bool = False
+    origin: str = 'initial'  # or 'random': how it started
 
     def to_json(self) -> dict[str, Any]:
         """The game as JSON for the UI (without the samples)."""
         return {
             'start': self.start_fen,
+            'origin': self.origin,
             'winner': None if self.winner is None else COLOR_NAMES[self.winner],
             'plies': self.plies,
             'moves': self.moves,
@@ -89,6 +102,7 @@ class SelfPlayStats:
     black_wins: int = 0
     white_wins: int = 0
     draws: int = 0
+    random_starts: int = 0  # games started from a random opening
     samples: int = 0
     sims: int = 0  # simulations run (visits kept by tree reuse excluded)
     evaluated: int = 0  # positions sent to the network
@@ -108,6 +122,7 @@ class _Game:
 
     tree: SearchTree
     start_fen: str
+    origin: str = 'initial'  # or 'random'
     ply: int = 0
     full: bool = False  # whether the current search is a full one
     logged: bool = False  # keep a move log (only for games to be saved)
@@ -202,6 +217,7 @@ class SelfPlay:
             stats.games += 1
             stats.plies += record.plies
             stats.samples += len(record.samples)
+            stats.random_starts += record.origin == 'random'
             if record.winner is None:
                 stats.draws += 1
             elif record.winner == 0:
@@ -231,13 +247,39 @@ class SelfPlay:
     # -- one game -------------------------------------------------------------
 
     def _new_game(self) -> _Game:
-        """Start a game from the initial position and set up its search."""
-        start = Position.initial(self.rules)
+        """Start a game and set up its first search."""
+        start, origin = self._choose_start()
         tree = SearchTree(start, self.search, rng=self.rng)
-        game = _Game(tree, start.to_fen(), logged=self._to_log > 0)
+        game = _Game(
+            tree,
+            start.to_fen(),
+            origin,
+            logged=self._to_log > 0,
+        )
         self._to_log -= game.logged
         self._start_search(game)
         return game
+
+    def _choose_start(self) -> tuple[Position, str]:
+        """A new game's first position, and its origin."""
+        prob = self.config.random_opening_prob
+        # When off, no random number is drawn: seeded runs are unchanged
+        if prob > 0 and self.rng.random() < prob:
+            start = self._random_opening()
+            if start is not None:
+                return start, 'random'
+        return Position.initial(self.rules), 'initial'
+
+    def _random_opening(self) -> Position | None:
+        """A random opening with level material, or None if unlucky."""
+        for _ in range(OPENING_TRIES):
+            plies = int(self.rng.integers(self.config.random_opening_plies)) + 1
+            for pos in random_openings(1, plies, self.rng, self.rules):
+                # a pending capture would make the material count misleading
+                level = pos.black.bit_count() == pos.white.bit_count()
+                if level and not any(a & 1 for a in pos.legal_actions()):
+                    return pos
+        return None
 
     def _over(self, game: _Game) -> bool:
         """Whether ``game`` has ended or reached ``max_plies``."""
@@ -346,5 +388,11 @@ class SelfPlay:
                 np.uint8,
             )
         return GameRecord(
-            game.start_fen, game.moves, winner, game.ply, samples, game.logged
+            game.start_fen,
+            game.moves,
+            winner,
+            game.ply,
+            samples,
+            game.logged,
+            game.origin,
         )

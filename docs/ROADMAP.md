@@ -220,6 +220,16 @@ Each phase ends usable and tested.
    plus skill suites (`training/suites.py`: solved endgames, verified
    tactics) scored at every gauntlet.
 
+   Stopped at 99 h (2026-10-09): strength levelled off after ~10 h
+   (gauntlet ~650, +-80), while self-play draws rose from 39% to ~70%.
+   More hours of the same don't help. Next, in order:
+   - ✅ *Random openings* (`self_play.random_opening_prob`). One 512-game
+     round with the 99 h network: 44% draws against 65% from the initial
+     position. Branching games off earlier middlegames was tried too and
+     dropped: 72% draws. Effect on strength not measured yet.
+   - *Exact endgames* in self-play.
+   - An A/B run of both against an unchanged branch.
+
 1. ✅ **Network-size experiment** (`experiments/size_study.py`, results
    below):
    which size gets strongest for the same training time? 10x128, 8x96 and

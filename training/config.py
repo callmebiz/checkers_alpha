@@ -58,6 +58,10 @@ class SelfPlayConfig:
     temperature_plies: int = 16  # sample moves for this many opening plies
     temperature: float = 1.0  # ... at this temperature; then play the best
     max_plies: int = 400  # adjudicate a draw after this many plies
+    # Share of games started from a random opening instead of the initial
+    # position (see "Starting positions" in training.self_play)
+    random_opening_prob: float = 0.0
+    random_opening_plies: int = 8  # a random opening has 1 to this many
     # Evaluations remembered per worker (core.inference.CachedEvaluator), so
     # repeated positions skip the network; 0 turns the cache off.
     eval_cache: int = 100_000
