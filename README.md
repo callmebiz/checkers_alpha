@@ -253,6 +253,20 @@ python -m experiments.size_study --dry    # ~30 min rehearsal
 python -m experiments.report runs/size_study   # rebuild the report
 ```
 
+### A/B studies: does a change help?
+
+[experiments/ab_study.py](experiments/ab_study.py) trains two copies of the
+long run's network for 4 h each, in alternating hours, one with the settings
+under test, and matches them against each other (~9 h in all):
+
+```sh
+python -m experiments.ab_study start    # also resumes
+python -m experiments.ab_study stop     # after the current iteration
+```
+
+Follow it in `runs/ab_study/STATUS.md` (every 5 minutes) and `REPORT.md`
+(every 30 minutes and after every stage).
+
 ## Develop
 
 ```sh

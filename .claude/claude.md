@@ -109,6 +109,10 @@ for playing, watching, analysing and following training.
   GPU work, and never edit `core/`, `training/` or `train.py` while a
   segment runs (each segment and gauntlet starts fresh processes that
   import the files on disk). Stop it with `train_stop.bat`.
+- The same goes for the A/B study (`experiments/ab_study.py`): while
+  `runs/ab_study/study.pid` exists, no GPU work and no edits to `core/`,
+  `training/`, `experiments/` or `train.py`. Stop it with
+  `python -m experiments.ab_study stop`.
 - Skill suites (`configs/suites/*.json`) are fixed so scores compare over
   time. Rebuilding them (`python -m training.suites build`) invalidates
   every stored score: delete `runs/*/suites.jsonl` and re-score.

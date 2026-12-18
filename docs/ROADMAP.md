@@ -236,7 +236,9 @@ Each phase ends usable and tested.
      games reach one, but it already finishes them correctly: 2 of 115
      played on ended with the wrong result. So expect a small gain, mostly
      from skipping solved play. Effect on strength not measured yet.
-   - An A/B run of both against an unchanged branch.
+   - *A/B study* of both against an unchanged copy
+     (`experiments/ab_study.py`, started 2026-12-18): 4 h of training
+     each, then an 800-game match. Results: `runs/ab_study/REPORT.md`.
 
 1. ✅ **Network-size experiment** (`experiments/size_study.py`, results
    below):
