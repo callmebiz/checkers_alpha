@@ -61,6 +61,8 @@ core/
   inference.py     evaluators: network (CUDA graphs or TensorRT),
                    uniform, rollouts; evaluation cache
   mcts.py          PUCT search with batched leaves, FPU, noise, tree reuse
+  endgames.py      exact solver for small endgames
+  tablebase.py     its results in one memory-mapped file, for self-play
   players.py       random, alpha-beta, raw policy, MCTS; make_player(spec)
 training/
   config.py        dataclass configs, JSON files, `--set a.b=c` overrides
@@ -227,7 +229,13 @@ Each phase ends usable and tested.
      round with the 99 h network: 44% draws against 65% from the initial
      position. Branching games off earlier middlegames was tried too and
      dropped: 72% draws. Effect on strength not measured yet.
-   - *Exact endgames* in self-play.
+   - ✅ *Exact endgames* (`self_play.endgame_tables`,
+     `core/tablebase.py`): results of every position with up to four
+     pieces, used by self-play's searches and as game outcomes. Not used
+     by the arena, gauntlets or players. With the 99 h network 45% of
+     games reach one, but it already finishes them correctly: 2 of 115
+     played on ended with the wrong result. So expect a small gain, mostly
+     from skipping solved play. Effect on strength not measured yet.
    - An A/B run of both against an unchanged branch.
 
 1. ✅ **Network-size experiment** (`experiments/size_study.py`, results

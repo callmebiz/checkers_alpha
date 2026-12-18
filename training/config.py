@@ -62,6 +62,11 @@ class SelfPlayConfig:
     # position (see "Starting positions" in training.self_play)
     random_opening_prob: float = 0.0
     random_opening_plies: int = 8  # a random opening has 1 to this many
+    # Use exact endgame results (see "Solved endgames" in
+    # training.self_play). Needs the file from ``python -m core.tablebase``.
+    endgame_tables: bool = False
+    # Share of solved games still played to the end, for endgame samples
+    endgame_play_on: float = 0.2
     # Evaluations remembered per worker (core.inference.CachedEvaluator), so
     # repeated positions skip the network; 0 turns the cache off.
     eval_cache: int = 100_000

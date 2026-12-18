@@ -47,6 +47,20 @@ lose material are rejected.
 
 When the game ends, every recorded position gets its value target: win, draw
 or loss for the side that was to move there.
+
+Solved endgames
+---------------
+With ``endgame_tables`` on, games use the exact results of all positions with
+up to four pieces (``core.tablebase``):
+
+- Searches stop at a position the tables know and use its true result.
+- A game that reaches one is settled: the true result is its outcome, so a
+  misplayed ending can't give the earlier positions a wrong value target.
+- Most settled games stop there. A share (``endgame_play_on``) is played to
+  the end, so the network keeps learning endings. Those searches run without
+  the tables: if every winning move scored a perfect 1, nothing would tell
+  the search which of them makes progress. Each position is still labelled
+  with its own true result.
 """
 
 from __future__ import annotations
@@ -63,6 +77,7 @@ from core.encoding import canonical_actions, features, legal_mask
 from core.game import ACTION_SIZE, COLOR_NAMES, Position, Rules
 from core.inference import EvalCache, Evaluator, Pending, submit
 from core.mcts import Leaf, SearchConfig, SearchTree, Selection
+from core.tablebase import Tablebase
 from training.arena import random_openings
 from training.config import SelfPlayConfig
 from training.replay_buffer import DRAW, LOSS, WIN, Samples
@@ -83,6 +98,7 @@ class GameRecord:
     samples: Samples
     logged: bool = False
     origin: str = 'initial'  # or 'random': how it started
+    solved_at: int | None = None  # ply at which the tables settled it
 
     def to_json(self) -> dict[str, Any]:
         """The game as JSON for the UI (without the samples)."""
@@ -91,6 +107,7 @@ class GameRecord:
             'origin': self.origin,
             'winner': None if self.winner is None else COLOR_NAMES[self.winner],
             'plies': self.plies,
+            'solved_at': self.solved_at,
             'moves': self.moves,
         }
 
@@ -103,6 +120,7 @@ class SelfPlayStats:
     white_wins: int = 0
     draws: int = 0
     random_starts: int = 0  # games started from a random opening
+    solved: int = 0  # games settled by the endgame tables
     samples: int = 0
     sims: int = 0  # simulations run (visits kept by tree reuse excluded)
     evaluated: int = 0  # positions sent to the network
@@ -124,6 +142,10 @@ class _Game:
     start_fen: str
     origin: str = 'initial'  # or 'random'
     ply: int = 0
+    # Set once the endgame tables know the result (see "Solved endgames")
+    solved_at: int | None = None  # the ply
+    winner: int | None = None  # the true result: a colour, None for a draw
+    play_on: bool = False  # keep playing anyway, for endgame samples
     full: bool = False  # whether the current search is a full one
     logged: bool = False  # keep a move log (only for games to be saved)
     target: int = 0  # root visits at which the current search is done
@@ -153,6 +175,7 @@ class SelfPlay:
         self.search = search
         self.rules = rules
         self.rng = rng
+        self.tables = Tablebase() if config.endgame_tables else None
         self.games: list[_Game] = []  # in progress, kept between calls
         self._to_log = 0  # new games still to be logged in this call
 
@@ -174,8 +197,8 @@ class SelfPlay:
         if self.cache is not None:
             self.cache.clear()  # new weights: cached evaluations are stale
         for game in self.games:  # the network changed since their last search
-            game.tree = SearchTree(
-                game.tree.root.pos, self.search, rng=self.rng
+            game.tree = self._new_tree(
+                game.tree.root.pos, game.solved_at is None
             )
             self._start_search(game)
 
@@ -218,6 +241,7 @@ class SelfPlay:
             stats.plies += record.plies
             stats.samples += len(record.samples)
             stats.random_starts += record.origin == 'random'
+            stats.solved += record.solved_at is not None
             if record.winner is None:
                 stats.draws += 1
             elif record.winner == 0:
@@ -249,9 +273,8 @@ class SelfPlay:
     def _new_game(self) -> _Game:
         """Start a game and set up its first search."""
         start, origin = self._choose_start()
-        tree = SearchTree(start, self.search, rng=self.rng)
         game = _Game(
-            tree,
+            self._new_tree(start),
             start.to_fen(),
             origin,
             logged=self._to_log > 0,
@@ -259,6 +282,11 @@ class SelfPlay:
         self._to_log -= game.logged
         self._start_search(game)
         return game
+
+    def _new_tree(self, pos: Position, use_tables: bool = True) -> SearchTree:
+        """A fresh search tree, with the endgame tables if they're on."""
+        tables = self.tables if use_tables else None
+        return SearchTree(pos, self.search, rng=self.rng, tables=tables)
 
     def _choose_start(self) -> tuple[Position, str]:
         """A new game's first position, and its origin."""
@@ -282,10 +310,26 @@ class SelfPlay:
         return None
 
     def _over(self, game: _Game) -> bool:
-        """Whether ``game`` has ended or reached ``max_plies``."""
+        """Whether ``game`` has ended, is settled or reached ``max_plies``."""
         return (
-            game.tree.root.pos.is_terminal or game.ply >= self.config.max_plies
+            (game.solved_at is not None and not game.play_on)
+            or game.tree.root.pos.is_terminal
+            or game.ply >= self.config.max_plies
         )
+
+    def _settle(self, game: _Game) -> None:
+        """Settle ``game`` if the tables know its position's result."""
+        if self.tables is None or game.solved_at is not None:
+            return
+        pos = game.tree.root.pos
+        result = self.tables.probe(pos)
+        if result is None or pos.is_terminal:
+            return
+        game.solved_at = game.ply
+        game.winner = _winner(pos, result)
+        game.play_on = bool(self.rng.random() < self.config.endgame_play_on)
+        if game.play_on:
+            game.tree = self._new_tree(pos, use_tables=False)
 
     def _next_leaf(self, game: _Game, stats: SelfPlayStats) -> Leaf | None:
         """Run ``game`` forward until its search needs an evaluation.
@@ -318,6 +362,7 @@ class SelfPlay:
     def _start_search(self, game: _Game) -> None:
         """Play forced moves, then set up a full or fast search."""
         cfg = self.config
+        self._settle(game)
         while not self._over(game):
             legal = game.tree.root.pos.legal_actions()
             if len(legal) != 1:
@@ -326,6 +371,7 @@ class SelfPlay:
                 game.moves.append({'action': legal[0], 'kind': 'forced'})
             game.tree.advance(legal[0])
             game.ply += 1
+            self._settle(game)
         game.full = bool(self.rng.random() < cfg.full_search_prob)
         game.tree.set_noise(game.full)
         sims = cfg.sims if game.full else cfg.fast_sims
@@ -368,7 +414,10 @@ class SelfPlay:
     def _finish(self, game: _Game) -> GameRecord:
         """Label the recorded positions with the game's outcome."""
         final = game.tree.root.pos
-        winner = 1 - final.turn if final.result() == -1 else None
+        if game.solved_at is not None:
+            winner = game.winner
+        else:
+            winner = 1 - final.turn if final.result() == -1 else None
         positions = game.positions
         n = len(positions)
         samples = Samples.empty(n)
@@ -378,12 +427,12 @@ class SelfPlay:
             samples.legal = np.packbits(legal_mask(positions), axis=1)
             samples.wdl = np.array(
                 [
-                    DRAW
-                    if winner is None
-                    else WIN
-                    if p.turn == winner
-                    else LOSS
-                    for p in positions
+                    DRAW if w is None else WIN if p.turn == w else LOSS
+                    for p, w in zip(
+                        positions,
+                        self._true_winners(positions, winner),
+                        strict=True,
+                    )
                 ],
                 np.uint8,
             )
@@ -395,4 +444,32 @@ class SelfPlay:
             samples,
             game.logged,
             game.origin,
+            game.solved_at,
         )
+
+    def _true_winners(
+        self, positions: list[Position], winner: int | None
+    ) -> list[int | None]:
+        """Who wins from each recorded position: the game's ``winner``, or
+        the exact result once the tables know it.
+
+        A game played on after being settled can change hands by a mistake.
+        Positions the tables can't judge (a multi-jump in progress, say)
+        take the last known result.
+        """
+        if self.tables is None:
+            return [winner] * len(positions)
+        winners: list[int | None] = []
+        for pos in positions:
+            result = self.tables.probe(pos)
+            if result is not None:
+                winner = _winner(pos, result)
+            winners.append(winner)
+        return winners
+
+
+def _winner(pos: Position, result: int) -> int | None:
+    """The winning colour, given the result for the side to move."""
+    if result == 0:
+        return None
+    return pos.turn if result > 0 else 1 - pos.turn

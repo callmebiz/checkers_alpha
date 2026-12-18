@@ -12,3 +12,6 @@ runs/
 # frontend build output (phase 5+)
 ui/node_modules/
 ui/dist/
+
+# solved endgames (python -m core.tablebase)
+data/

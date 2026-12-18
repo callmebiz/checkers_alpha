@@ -114,6 +114,14 @@ Where games start: normally always the initial position. Set
 `self_play.random_opening_prob` (0 by default) to start that share of the
 games from random openings, for more varied and fewer drawn games.
 
+Exact endgames: `self_play.endgame_tables=true` ends self-play games, and
+searches, with the true result once four or fewer pieces are left. Build
+the tables first, once (a few minutes, writes `data/endgames.bin`, ~53 MB):
+
+```sh
+python -m core.tablebase
+```
+
 How the network is run (`backend`): `auto` (default) runs iteration 2 on
 TensorRT and iteration 3 on CUDA graphs, then keeps whichever played
 faster (the log says which, with both speeds). TensorRT computes the

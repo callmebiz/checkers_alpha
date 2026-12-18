@@ -53,6 +53,9 @@ Details
   underrates.
 - **Tree reuse**: after a move, the chosen child's subtree becomes the new tree,
   keeping the simulations already spent below it.
+- **Exact endgames**: given a ``Tablebase``, a position it knows ends the
+  simulation there with the true result, like a finished game. Only
+  positions below the root are looked up.
 """
 
 from __future__ import annotations
@@ -68,6 +71,7 @@ import numpy.typing as npt
 
 from core.game import Position
 from core.inference import Evaluator
+from core.tablebase import Tablebase
 
 
 @dataclass
@@ -97,7 +101,8 @@ class Node:
     def __init__(self, pos: Position) -> None:
         """Create an unexpanded node for ``pos``."""
         self.pos = pos
-        # game outcome for the side to move, if the game is over here
+        # outcome for the side to move, if the game is over here (or its
+        # result is known exactly, see SearchTree.select_leaf)
         self.terminal: int | None = pos.result()
         self.expanded = False
         # Filled in on expansion; index i refers to move actions[i] throughout
@@ -172,8 +177,13 @@ class SearchTree:
         config: SearchConfig | None = None,
         add_noise: bool = False,
         rng: np.random.Generator | None = None,
+        tables: Tablebase | None = None,
     ) -> None:
-        """Start a tree at ``pos``; ``add_noise`` perturbs the root priors."""
+        """Start a tree at ``pos``; ``add_noise`` perturbs the root priors.
+
+        With ``tables``, positions they know count as finished games.
+        """
+        self.tables = tables
         self.config = config or SearchConfig()
         self.add_noise = add_noise
         self.rng = rng or np.random.default_rng()
@@ -206,6 +216,8 @@ class SearchTree:
             child = node.children[i]
             if child is None:
                 child = Node(node.pos.play(node.actions[i]))
+                if self.tables is not None and child.terminal is None:
+                    child.terminal = self.tables.probe(child.pos)
                 node.children[i] = child
             node = child
 
@@ -395,8 +407,9 @@ def search_wdl(node: Node) -> tuple[float, float, float] | None:
     recapture coming, the network alone sees a piece up; the search has
     already played the recapture. None for an unexamined position.
     """
-    if node.terminal is not None:  # lost (-1) or drawn (0)
-        return (0.0, 1.0, 0.0) if node.terminal == 0 else (0.0, 0.0, 1.0)
+    if node.terminal is not None:  # won (only from tables), drawn or lost
+        t = node.terminal
+        return float(t > 0), float(t == 0), float(t < 0)
     if not node.expanded or node.wdl is None:
         return None
     total = [float(x) for x in node.wdl]

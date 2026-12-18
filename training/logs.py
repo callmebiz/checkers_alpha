@@ -79,10 +79,11 @@ def _z(value: float) -> float:
     return value if abs(value) >= 0.005 else 0.0
 
 
-def _starts_note(sp: dict[str, Any]) -> str:
-    """Games not started from the initial position, if there were any."""
-    random = sp.get('random_starts', 0)
-    return f', {random} from random openings' if random else ''
+def _games_note(sp: dict[str, Any]) -> str:
+    """Random openings and games settled by the tables, if any."""
+    random, solved = sp.get('random_starts', 0), sp.get('solved', 0)
+    note = f', {random} from random openings' if random else ''
+    return note + (f', {solved} solved' if solved else '')
 
 
 def _cache_note(sp: dict[str, Any]) -> str:
@@ -167,7 +168,7 @@ def iteration_report(row: dict[str, Any], config: RunConfig) -> str:
         f'probes {row["probe_seconds"]:.1f}){budget}',
         f'games     {sp["games"]:<5}  black {sp["black_wins"]:<4} '
         f'white {sp["white_wins"]:<4} draws {sp["draws"]:<4} '
-        f'({sp["draws"] / games:.0%})' + _starts_note(sp),
+        f'({sp["draws"] / games:.0%})' + _games_note(sp),
         f'length    {row["avg_plies"]:.1f} plies on average',
         f'search    {sp["sims"]:,} sims at {row["sims_per_second"]:,}/s, '
         f'{sp["batches"]:,} batches of {batch:.0f}' + _cache_note(sp),

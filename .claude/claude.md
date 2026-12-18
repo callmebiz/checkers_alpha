@@ -114,6 +114,11 @@ for playing, watching, analysing and following training.
   every stored score: delete `runs/*/suites.jsonl` and re-score.
   Endgame truth comes from `core/endgames.py` (no draw rule in the
   values; the suites keep only results decided within 60 turns).
+- Exact endgames in self-play (`self_play.endgame_tables`) read
+  `data/endgames.bin` (gitignored; `python -m core.tablebase` builds it).
+  `Node.terminal` can then be +1 (won), which a finished game never is.
+  Only self-play uses the tables: arenas and gauntlets measure the network
+  without them.
 - Long experiments run detached (`Start-Process`), so they survive the
   editor session; `experiments/size_study.py` supervises its training runs
   (restarts stalled or crashed ones from checkpoints) and writes
