@@ -71,6 +71,13 @@ class SelfPlayConfig:
     # repeated positions skip the network; 0 turns the cache off.
     eval_cache: int = 100_000
     saved_games: int = 4  # games per iteration kept for replay in the UI
+    # The inference server holds requests until it has ``server_min_batch``
+    # positions (or the oldest has waited ``server_max_wait_ms``), so the
+    # GPU gets fewer, larger batches: a GPU call has a fixed cost, so a
+    # batch of 256 costs far less per position than one of 96. 0: launch
+    # whatever has arrived at once.
+    server_min_batch: int = 0
+    server_max_wait_ms: float = 2.0
 
 
 @dataclass

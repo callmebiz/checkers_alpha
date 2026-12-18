@@ -474,6 +474,8 @@ class ActorPool:
         self.processes = []
         plan = cpu_plan(workers) if config.self_play.pin_cpus else None
         self.server_cpu = plan[0] if plan else None
+        self.min_batch = config.self_play.server_min_batch
+        self.max_wait = config.self_play.server_max_wait_ms / 1000
         saved = {key: os.environ.get(key) for key in SINGLE_THREAD_ENV}
         os.environ.update(SINGLE_THREAD_ENV)  # inherited by the workers
         try:
@@ -609,6 +611,8 @@ class ActorPool:
         # idling while this process replies and launches.
         in_flight: deque[tuple[list[Request], RawPending]] = deque()
         next_control = next_alive = 0.0
+        held = 0  # positions waiting
+        since = 0.0  # when the oldest waiting request arrived
         while self._remaining or waiting or in_flight:
             now = time.monotonic()
             if now >= next_control:
@@ -622,15 +626,26 @@ class ActorPool:
                 state[w, s] = BUSY
                 request = (int(w), int(s), int(count[w, s]))
                 waiting.setdefault(int(model[w, s]), []).append(request)
+                if not held:
+                    since = now
+                held += request[2]
             while in_flight and in_flight[0][1].done():
                 self._reply(*in_flight.popleft())
-            if waiting and len(in_flight) < QUEUED_BATCHES:
+            # a batch is due once big enough, or once it has waited long
+            # enough, or when the GPU would otherwise sit idle
+            due = (
+                held >= self.min_batch
+                or now - since >= self.max_wait
+                or not in_flight
+            )
+            if waiting and len(in_flight) < QUEUED_BATCHES and due:
                 for k, requests in waiting.items():
                     pending = self._launch(evaluators[k], requests)
                     in_flight.append((requests, pending))
                     batches += 1
                     evaluated += sum(n for _, _, n in requests)
                 waiting = {}
+                held = 0
             elif not len(posted):
                 if in_flight:
                     # nothing new to gather: wait for the oldest batch
